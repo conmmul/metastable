@@ -1,0 +1,25 @@
+# model weights / large binaries
+weights/
+weights_staging/
+*.pt
+*.pt.zip
+*.ckpt
+
+# upstream reference clone (see env/README.md for the clone command)
+external/
+
+# experiment outputs
+results/
+logs/
+*.log
+
+# python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+*.egg-info/
+.venv/
+
+# os
+.DS_Store
