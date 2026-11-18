@@ -64,3 +64,79 @@ def test_restrict_chain():
     assert list(restrict_chain(c, {1, 3}).res_ids) == [1, 3] and restrict_chain(c, {1, 3}).seq == "MV"
     e = restrict_chain(c, set())
     assert len(e.res_ids) == 0 and e.seq == "" and e.coords.shape == (0, 3, 3)
+
+
+# ------------------------------------------------------------------ controls
+from scipy.stats import spearmanr  # noqa: E402
+from confdpo.evaluation import (null_stats, partial_spearman, partial_spearman_ci,  # noqa: E402
+                                post_shuffle_null, swap_null)
+
+
+def test_null_stats_match_scipy_row_by_row():
+    rng = np.random.default_rng(0)
+    S, y = rng.normal(size=(4, 80)), rng.normal(size=80)
+    pos = y > 0.4
+    rho, auc = null_stats(S, y, pos)
+    from sklearn.metrics import roc_auc_score
+    for i in range(4):
+        assert rho[i] == pytest.approx(spearmanr(S[i], y).statistic)
+        assert auc[i] == pytest.approx(roc_auc_score(pos, S[i]))
+
+
+def test_partial_spearman_removes_a_pure_confounder():
+    rng = np.random.default_rng(1)
+    z = rng.normal(size=500)
+    x, y = z + rng.normal(scale=.3, size=500), z + rng.normal(scale=.3, size=500)
+    assert spearmanr(x, y).statistic > 0.8
+    assert abs(partial_spearman(x, y, z)) < 0.15
+
+
+def test_partial_spearman_keeps_a_real_association():
+    rng = np.random.default_rng(2)
+    z, u = rng.normal(size=500), rng.normal(size=500)
+    x, y = u + 0.5 * z, u + 0.5 * z + rng.normal(scale=.3, size=500)
+    assert partial_spearman(x, y, z) > 0.8
+    assert partial_spearman(x, y, np.c_[z, rng.normal(size=500)]) > 0.8
+
+
+def test_partial_spearman_ci_brackets_the_point():
+    rng = np.random.default_rng(3)
+    z = rng.normal(size=300); u = rng.normal(size=300)
+    x, y = u + z, u + z + rng.normal(size=300)
+    r, lo, hi = partial_spearman_ci(x, y, z, np.repeat(np.arange(100), 3), n_boot=200)
+    assert lo < r < hi
+
+
+def test_swap_null_is_centred_on_zero_and_rejects_a_real_signal():
+    rng = np.random.default_rng(4)
+    y = rng.normal(size=400)
+    pre = y + rng.normal(scale=.5, size=400)
+    post = rng.normal(size=400)
+    r = swap_null(pre, post, y, y > 0.3, n_perm=2000)
+    assert abs(r["null_spearman_mean"]) < 0.01 and r["obs_spearman"] > 0.3 and r["p_spearman"] < 0.01
+    noise = swap_null(rng.normal(size=400), rng.normal(size=400), y, y > 0.3, n_perm=2000)
+    assert noise["p_spearman"] > 0.01
+
+
+def test_post_shuffle_null_shows_whether_post_carries_information():
+    rng = np.random.default_rng(5)
+    y = rng.normal(size=400)
+    pre = y + rng.normal(size=400)
+    informative = -y + rng.normal(scale=.5, size=400)  # post is anti-correlated with y
+    useless = rng.normal(size=400)
+    r_good = post_shuffle_null(pre, informative, y, y > 0.3, n_perm=2000)
+    r_bad = post_shuffle_null(pre, useless, y, y > 0.3, n_perm=2000)
+    assert r_good["p_spearman"] < 0.01
+    assert r_bad["p_spearman"] > 0.05
+
+
+def test_post_shuffle_p_is_measured_about_the_null_centre_and_detects_a_harmful_post():
+    rng = np.random.default_rng(6)
+    y = rng.normal(size=400)
+    pre = y + rng.normal(size=400)
+    harmful = y + rng.normal(scale=.5, size=400)  # subtracting a y-correlated score hurts
+    r = post_shuffle_null(pre, harmful, y, y > 0.3, n_perm=2000)
+    assert r["obs_spearman"] < r["null_spearman_lo"], "real post information lowers the correlation"
+    assert r["p_spearman"] < 0.01 and r["p_upper_spearman"] > 0.99
+    # the null is centred well away from 0, so a p measured about 0 would have been wrong
+    assert r["null_spearman_mean"] > 0.2

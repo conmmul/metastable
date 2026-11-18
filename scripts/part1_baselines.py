@@ -9,8 +9,8 @@ import argparse, os, sys
 import numpy as np, pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from confdpo.evaluation import evaluate_score, mutant_residue_baseline, oof_ridge, paired_bootstrap_diff
-from confdpo.features import substitution_features
+from confdpo.evaluation import evaluate_score, paired_bootstrap_diff
+from confdpo.part1 import load_part1
 
 
 def main():
@@ -20,42 +20,9 @@ def main():
     ap.add_argument("--n-boot", type=int, default=2000)
     a = ap.parse_args()
 
-    f = pd.read_csv(os.path.join(a.phase1, "clean.csv"))
-    y, pos, g, folds = f["label"].to_numpy(), f["positive"].to_numpy(bool), f["position"].to_numpy(), f["fold"].to_numpy()
-    sv, sp = (pd.read_csv(os.path.join(a.phase1, f"scores_{k}.csv")) for k in ("vanilla", "proteindpo"))
-    ev, ep = (pd.read_csv(os.path.join(a.part1, f"extra_{k}.csv")) for k in ("vanilla", "proteindpo"))
-    for d in (sv, sp, ev, ep):
-        assert (d["variant"] == f["variant"]).all()
-
-    S = {}  # name -> (group, scores)
-    def add(group, name, x): S[name] = (group, np.asarray(x, float))
-    add("model", "base ESM-IF1: pre-only", sv.pre_ctx); add("model", "base ESM-IF1: post-only", sv.post_ctx)
-    add("model", "base ESM-IF1: contrast (no ref. correction)", sv.differential_ctx)
-    add("model", "ProteinDPO: pre-only", sp.pre_ctx); add("model", "ProteinDPO: post-only", sp.post_ctx)
-    add("model", "ProteinDPO: contrast (no ref. correction)", sp.differential_ctx)
-    add("model", "ref-corrected pre-only (DPO - base)", sp.pre_ctx - sv.pre_ctx)
-    add("model", "ref-corrected post-only (DPO - base)", sp.post_ctx - sv.post_ctx)
-    add("model", "ref-corrected contrast (DPO - base)", sp.differential_ctx - sv.differential_ctx)
-    add("control", "base ESM-IF1: contrast, matched coverage", ev.matched_diff)
-    add("control", "ProteinDPO: contrast, matched coverage", ep.matched_diff)
-    add("control", "base ESM-IF1: pre-only, matched coverage", ev.matched_pre)
-    add("control", "structure-blind ESM-IF1 (coords masked), base", ev.blind_ll)
-    add("control", "structure-blind ESM-IF1 (coords masked), DPO", ep.blind_ll)
-
-    feats = substitution_features(f["wt_aa"], f["mut_aa"])
-    raw_feat = {"BLOSUM62": feats.blosum62, "delta hydropathy": feats.d_hydropathy,
-                "delta volume": feats.d_volume, "delta charge": feats.d_charge}
-    for name, x in raw_feat.items():
-        add("baseline", name, x)
-    F = feats.to_numpy()
-    add("baseline", "simple features (ridge, out-of-fold)", oof_ridge(F, y, folds))
-    add("baseline", "mutant residue mean (out-of-fold)", mutant_residue_baseline(f["mut_aa"], y, folds))
-    vp, vpost = sv.pre_ctx.to_numpy(), sv.post_ctx.to_numpy()
-    dp, dpost = sp.pre_ctx.to_numpy(), sp.post_ctx.to_numpy()
-    add("learned", "ridge: simple + base pre-only", oof_ridge(np.c_[F, vp], y, folds))
-    add("learned", "ridge: simple + base pre + post", oof_ridge(np.c_[F, vp, vpost], y, folds))
-    add("learned", "ridge: simple + DPO pre-only", oof_ridge(np.c_[F, dp], y, folds))
-    add("learned", "ridge: simple + DPO pre + post", oof_ridge(np.c_[F, dp, dpost], y, folds))
+    f, S, raw_feat = load_part1(a.phase1, a.part1)
+    S.pop("_components")
+    y, pos, g = f["label"].to_numpy(), f["positive"].to_numpy(bool), f["position"].to_numpy()
 
     rows = []
     for name, (grp, x) in S.items():

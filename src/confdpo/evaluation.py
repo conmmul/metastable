@@ -18,7 +18,8 @@ import numpy as np
 import pandas as pd
 
 __all__ = ["assign_folds", "assert_position_disjoint", "evaluate_score", "fold_metrics",
-           "mutant_residue_baseline", "blosum62_baseline", "oof_ridge", "paired_bootstrap_diff"]
+           "mutant_residue_baseline", "blosum62_baseline", "oof_ridge", "paired_bootstrap_diff",
+           "partial_spearman", "partial_spearman_ci", "null_stats", "swap_null", "post_shuffle_null"]
 
 
 def assign_folds(groups: Sequence, k: int = 5, seed: int = 0) -> np.ndarray:
@@ -196,3 +197,96 @@ def paired_bootstrap_diff(score_a, score_b, label, positive, groups,
     lo, hi = np.percentile(diffs, [2.5, 97.5]) if len(diffs) > 0.5 * n_boot else (np.nan, np.nan)
     return {"stat": stat, "a": pa, "b": pb, "diff": pa - pb, "lo": float(lo), "hi": float(hi),
             "excludes_zero": bool(lo > 0 or hi < 0), "n": int(ok.sum())}
+
+
+def partial_spearman(x, y, z) -> float:
+    """Spearman correlation of x and y after removing the (rank) linear effect of
+    z (one column or several). A drop toward 0 means z, not x, was carrying the
+    association with y."""
+    from scipy.stats import rankdata
+
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    z = np.asarray(z, float)
+    Z = np.column_stack([np.ones(len(x))] + [rankdata(c) for c in (z.T if z.ndim == 2 else [z])])
+
+    def resid(v):
+        return v - Z @ np.linalg.lstsq(Z, v, rcond=None)[0]
+
+    return float(np.corrcoef(resid(rankdata(x)), resid(rankdata(y)))[0, 1])
+
+
+def partial_spearman_ci(x, y, z, groups, n_boot: int = 1000, seed: int = 0):
+    """(partial rho, lo, hi), CI from resampling whole groups."""
+    x, y, z, groups = np.asarray(x, float), np.asarray(y, float), np.asarray(z, float), np.asarray(groups)
+    point = partial_spearman(x, y, z)
+    ids = np.unique(groups)
+    members = {g: np.nonzero(groups == g)[0] for g in ids}
+    rng = np.random.default_rng(seed)
+    d = []
+    for _ in range(n_boot):
+        idx = np.concatenate([members[g] for g in rng.choice(ids, len(ids), replace=True)])
+        v = partial_spearman(x[idx], y[idx], z[idx])
+        if np.isfinite(v):
+            d.append(v)
+    lo, hi = np.percentile(d, [2.5, 97.5]) if len(d) > 0.5 * n_boot else (np.nan, np.nan)
+    return point, float(lo), float(hi)
+
+
+def null_stats(S, y, positive):
+    """Spearman and AUROC of every ROW of S (n_rows x n) against y / positive."""
+    from scipy.stats import rankdata
+
+    S, y, positive = np.asarray(S, float), np.asarray(y, float), np.asarray(positive, bool)
+    n = S.shape[1]
+    R = rankdata(S, axis=1)
+    Rc = (R - R.mean(1, keepdims=True)) / R.std(1, keepdims=True)
+    yr = rankdata(y)
+    yc = (yr - yr.mean()) / yr.std()
+    rho = (Rc @ yc) / n
+    npos = positive.sum()
+    auc = (R[:, positive].sum(1) - npos * (npos + 1) / 2) / (npos * (n - npos))
+    return rho, auc
+
+
+def _null_summary(obs_rho, obs_auc, rho, auc, centred: bool = False):
+    """Summarize an observed statistic against a permutation null.
+
+    Two-sided p is measured about the null's own centre: 0 / 0.5 for a null that
+    is symmetric by construction (centred=False, the swap null), and the null's
+    mean for a null that is not (centred=True, the post-shuffle null, whose
+    centre is the signal the prefusion score alone already provides).
+    p_upper_* is one-sided: the chance the null reaches the observed value or
+    more, i.e. the evidence that the observed score is genuinely higher.
+    """
+    c_rho, c_auc = (rho.mean(), auc.mean()) if centred else (0.0, 0.5)
+    two = lambda o, d, c: (1 + int((np.abs(d - c) >= abs(o - c)).sum())) / (len(d) + 1)
+    up = lambda o, d: (1 + int((d >= o).sum())) / (len(d) + 1)
+    return {"obs_spearman": obs_rho, "null_spearman_mean": float(rho.mean()), "null_spearman_sd": float(rho.std()),
+            "null_spearman_lo": float(np.percentile(rho, 2.5)), "null_spearman_hi": float(np.percentile(rho, 97.5)),
+            "p_spearman": two(obs_rho, rho, c_rho), "p_upper_spearman": up(obs_rho, rho),
+            "obs_auroc": obs_auc, "null_auroc_mean": float(auc.mean()), "null_auroc_sd": float(auc.std()),
+            "null_auroc_lo": float(np.percentile(auc, 2.5)), "null_auroc_hi": float(np.percentile(auc, 97.5)),
+            "p_auroc": two(obs_auc, auc, c_auc), "p_upper_auroc": up(obs_auc, auc), "n_perm": int(len(rho))}
+
+
+def swap_null(pre, post, y, positive, n_perm: int = 10000, seed: int = 0):
+    """Null from randomly swapping which backbone is called pre and which post,
+    independently per variant (the contrast's sign flips for swapped variants)."""
+    d = np.asarray(pre, float) - np.asarray(post, float)
+    rng = np.random.default_rng(seed)
+    signs = rng.choice([-1.0, 1.0], size=(n_perm, len(d)))
+    rho, auc = null_stats(signs * d[None], y, positive)
+    o_rho, o_auc = null_stats(d[None], y, positive)
+    return _null_summary(float(o_rho[0]), float(o_auc[0]), rho, auc)
+
+
+def post_shuffle_null(pre, post, y, positive, n_perm: int = 10000, seed: int = 0):
+    """Null that keeps each variant's prefusion score but pairs it with a
+    postfusion score from a random other variant. If the observed contrast sits
+    inside this null, the post score's variant-specific information adds nothing."""
+    pre, post = np.asarray(pre, float), np.asarray(post, float)
+    rng = np.random.default_rng(seed)
+    S = pre[None] - np.stack([rng.permutation(post) for _ in range(n_perm)])
+    rho, auc = null_stats(S, y, positive)
+    o_rho, o_auc = null_stats((pre - post)[None], y, positive)
+    return _null_summary(float(o_rho[0]), float(o_auc[0]), rho, auc, centred=True)
