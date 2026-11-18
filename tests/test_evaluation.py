@@ -1,0 +1,79 @@
+import numpy as np
+import pytest
+
+from confdpo.evaluation import (assign_folds, blosum62_baseline, evaluate_score, fold_metrics,
+                                mutant_residue_baseline)
+
+
+def data(n=200, noise=0.5, seed=0):
+    rng = np.random.default_rng(seed)
+    g = np.repeat(np.arange(n // 4), 4)
+    y = rng.normal(size=n)
+    return y + rng.normal(scale=noise, size=n), y, y > 0.5, g
+
+
+def test_folds_keep_groups_intact_and_are_deterministic():
+    g = np.repeat(np.arange(50), 3)
+    f = assign_folds(g, 5, seed=1)
+    for grp in np.unique(g):
+        assert len(set(f[g == grp])) == 1
+    assert np.array_equal(f, assign_folds(g, 5, seed=1))
+    assert not np.array_equal(f, assign_folds(g, 5, seed=2))
+    assert len(np.unique(f)) == 5
+    with pytest.raises(ValueError):
+        assign_folds(np.arange(3), 5)
+
+
+def test_perfect_score_scores_perfectly():
+    _, y, pos, g = data()
+    r = evaluate_score(y, y, pos, g, n_boot=50)
+    assert r["spearman"] == pytest.approx(1.0) and r["auroc"] == pytest.approx(1.0)
+    assert r["enrichment"] == pytest.approx(1 / pos.mean(), rel=0.15)
+
+
+def test_random_score_is_near_chance_and_ci_covers_it():
+    _, y, pos, g = data(400)
+    s = np.random.default_rng(5).normal(size=400)
+    r = evaluate_score(s, y, pos, g, n_boot=300)
+    assert abs(r["spearman"]) < 0.2 and 0.4 < r["auroc"] < 0.6
+    assert r["spearman_lo"] < 0 < r["spearman_hi"] and r["auroc_lo"] < 0.5 < r["auroc_hi"]
+
+
+def test_sign_matters():
+    s, y, pos, g = data()
+    a, b = evaluate_score(s, y, pos, g, n_boot=20), evaluate_score(-s, y, pos, g, n_boot=20)
+    assert a["spearman"] == pytest.approx(-b["spearman"]) and a["auroc"] == pytest.approx(1 - b["auroc"])
+
+
+def test_nonfinite_scores_are_ignored_and_counted():
+    s, y, pos, g = data(100)
+    s[:10] = np.nan
+    assert evaluate_score(s, y, pos, g, n_boot=20)["n"] == 90
+
+
+def test_single_class_gives_nan_auroc():
+    s, y, _, g = data(100)
+    assert np.isnan(evaluate_score(s, y, np.zeros(100, bool), g, n_boot=20)["auroc"])
+
+
+def test_fold_metrics_shape():
+    s, y, pos, g = data()
+    t = fold_metrics(s, y, pos, assign_folds(g, 5))
+    assert len(t) == 5 and t["n"].sum() == 200
+
+
+def test_mutant_residue_baseline_is_out_of_fold():
+    aa = np.array(list("PPPPIIII"))
+    y = np.array([1., 1, 1, 1, 0, 0, 0, 0])
+    folds = np.array([0, 1, 0, 1, 0, 1, 0, 1])
+    p = mutant_residue_baseline(aa, y, folds)
+    assert np.allclose(p[:4], 1.0) and np.allclose(p[4:], 0.0)
+    # a residue present in only one fold has no out-of-fold estimate
+    p2 = mutant_residue_baseline(np.array(list("PPPPLLII")), y, np.array([0, 1, 0, 1, 0, 0, 1, 1]))
+    assert np.isnan(p2[4]) and np.isnan(p2[5])
+
+
+def test_blosum62_known_values():
+    pytest.importorskip("Bio")
+    b = blosum62_baseline(list("AWL"), list("AWI"))
+    assert b.tolist() == [4.0, 11.0, 2.0]
