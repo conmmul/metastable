@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 __all__ = ["assign_folds", "assert_position_disjoint", "evaluate_score", "fold_metrics",
-           "mutant_residue_baseline", "blosum62_baseline"]
+           "mutant_residue_baseline", "blosum62_baseline", "oof_ridge", "paired_bootstrap_diff"]
 
 
 def assign_folds(groups: Sequence, k: int = 5, seed: int = 0) -> np.ndarray:
@@ -151,3 +151,48 @@ def blosum62_baseline(wt_aa: Sequence[str], mut_aa: Sequence[str]) -> np.ndarray
 
     m = substitution_matrices.load("BLOSUM62")
     return np.array([m[w][a] for w, a in zip(wt_aa, mut_aa)], dtype=float)
+
+
+def oof_ridge(X, y, folds, alpha: float = 1.0) -> np.ndarray:
+    """Out-of-fold ridge predictions on standardized features; each fold is
+    predicted by a model fit on the other folds only."""
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+
+    X, y, folds = np.asarray(X, float), np.asarray(y, float), np.asarray(folds)
+    pred = np.full(len(y), np.nan)
+    for f in np.unique(folds):
+        te, tr = folds == f, folds != f
+        sc = StandardScaler().fit(X[tr])
+        pred[te] = Ridge(alpha=alpha).fit(sc.transform(X[tr]), y[tr]).predict(sc.transform(X[te]))
+    return pred
+
+
+def paired_bootstrap_diff(score_a, score_b, label, positive, groups,
+                          stat: str = "spearman", n_boot: int = 2000, seed: int = 0) -> Dict[str, float]:
+    """stat(a) - stat(b) with a CI from resampling whole groups.
+
+    Both scores are evaluated on the same resampled positions each time, so the
+    interval is for the difference itself. This, not overlap of two separate
+    intervals, is the criterion for calling one score better than another:
+    the improvement is supported only if the interval excludes 0.
+    """
+    f = _spearman if stat == "spearman" else _auroc
+    a, b = np.asarray(score_a, float), np.asarray(score_b, float)
+    label, positive, groups = np.asarray(label, float), np.asarray(positive, bool), np.asarray(groups)
+    ok = np.isfinite(a) & np.isfinite(b)
+    a, b, label, positive, groups = a[ok], b[ok], label[ok], positive[ok], groups[ok]
+    target = label if stat == "spearman" else positive
+    ids = np.unique(groups)
+    members = {g: np.nonzero(groups == g)[0] for g in ids}
+    rng = np.random.default_rng(seed)
+    diffs = []
+    for _ in range(n_boot):
+        idx = np.concatenate([members[g] for g in rng.choice(ids, len(ids), replace=True)])
+        d = f(a[idx], target[idx]) - f(b[idx], target[idx])
+        if np.isfinite(d):
+            diffs.append(d)
+    pa, pb = f(a, target), f(b, target)
+    lo, hi = np.percentile(diffs, [2.5, 97.5]) if len(diffs) > 0.5 * n_boot else (np.nan, np.nan)
+    return {"stat": stat, "a": pa, "b": pb, "diff": pa - pb, "lo": float(lo), "hi": float(hi),
+            "excludes_zero": bool(lo > 0 or hi < 0), "n": int(ok.sum())}

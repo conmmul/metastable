@@ -37,6 +37,7 @@ __all__ = [
     "span_numbering",
     "resolve_chains",
     "clip_chain",
+    "restrict_chain",
 ]
 
 
@@ -382,3 +383,14 @@ def clip_chain(chain: ChainStructure, lo: int, hi: int) -> ChainStructure:
     idx = np.nonzero(keep)[0]
     return ChainStructure(chain.chain_id, chain.res_ids[idx],
                           "".join(chain.seq[i] for i in idx), chain.coords[idx])
+
+
+def restrict_chain(chain: ChainStructure, keep: Iterable[int]) -> ChainStructure:
+    """Keep only the listed author residue numbers (possibly none). Unlike
+    clip_chain this takes an arbitrary set, and an empty set gives a chain with
+    no coordinates, i.e. a fully masked backbone."""
+    keep = {int(k) for k in keep}
+    idx = [i for i, r in enumerate(chain.res_ids) if int(r) in keep]
+    return ChainStructure(chain.chain_id, chain.res_ids[idx] if idx else np.array([], dtype=int),
+                          "".join(chain.seq[i] for i in idx), chain.coords[idx] if idx else
+                          np.zeros((0, 3, 3), dtype=np.float32))
