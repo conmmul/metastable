@@ -18,10 +18,29 @@ The plan is to evaluate this zero-shot, then fine-tune with DPO-style losses on 
 
 - Data loading and validation against both structures: done
 - Zero-shot scoring and position-held-out evaluation: done
+- Audit, baselines and controls (`docs/audit.md`): done
+- Supervised models on frozen features: done
 - DPO trainer (paired and weighted losses, pre-only ablation): implemented and unit tested, not yet run on real data
-- Cross-validated training experiments: not started
+- Cross-validated DPO experiments: not started; held until a pilot shows it is worth the GPU time
 
-Early zero-shot results are modest. The model gives some signal (Spearman about 0.3), mostly from the prefusion score alone, and the pre/post contrast has not yet added to it.
+## Results so far
+
+769 single substitutions at 181 positions, position-held-out CV, 95% intervals from resampling positions. No DPO training has been run.
+
+- Zero-shot signal is modest. Base ESM-IF1 prefusion-only scores Spearman 0.32 [0.23, 0.40], AUROC 0.76. The pre/post contrast scores 0.31 and is not better than prefusion-only.
+- ProteinDPO weights are not better than base ESM-IF1, and the reference-corrected contrast is the weakest score (Spearman 0.12).
+- The prefusion-only score tracks the motavizumab signal (0.60). After controlling for it, the base contrast keeps more signal than prefusion-only (partial Spearman 0.21 vs 0.11, paired difference +0.10 [+0.02, +0.18]). This does not hold for ProteinDPO and is one of about 30 unadjusted comparisons, so it is suggestive only.
+- Supervised ridge or boosting on frozen features (zero-shot scores, per-site log-probabilities, substitution and geometry features) did not beat a ridge on simple features plus the base scores (Spearman about 0.35).
+- Replicate medians agree at Spearman 0.94, so label noise is not the limit.
+
+Full tables: `results/part1_summary.md` (regenerate with `scripts/part1_summary.py`; `results/` is not tracked).
+
+## Data provenance and license
+
+- Variant measurements: TODO (source, assay, date, who generated them)
+- Structures: 4MMT and 3RRR from the PDB
+- Code license: MIT
+- Data license: TODO
 
 ## Layout
 
@@ -29,8 +48,10 @@ Early zero-shot results are modest. The model gives some signal (Spearman about 
 src/confdpo/   structure.py, data.py, dataset.py   loading and validation
                scoring.py, losses.py, trainer.py   model scoring and DPO training
                evaluation.py, diagnostics.py       metrics and interface diagnostic
-scripts/       phase1_zero_shot.py and other entry points
+               features.py, geometry.py, frozen.py  baselines and frozen-feature models
+scripts/       phase1_zero_shot.py, part1_*.py and other entry points
 configs/       dataset and training configs
+docs/          audit.md
 tests/         pytest suite
 inputs/        variant table and PDBs (not tracked)
 ```
