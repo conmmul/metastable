@@ -184,5 +184,9 @@ def test_rsvf_dataset_matches_hand_analysis():
     assert {p for ps in ds.frame.positions for p in ps}.isdisjoint(set(range(99, 154)) | {148, 149})
     assert int(ds.frame.flag_stabilizer_site.sum()) == 10
     assert "44." in ds.report() or "4" in ds.report().split("RMSD after superposition:")[1][:6]
+    from confdpo.evaluation import assign_folds
+    pos = [ps[0] for ps in ds.frame.positions]
+    folds = assign_folds(pos, 5, 0)
+    assert pd.Series(folds).groupby(pos).nunique().max() == 1, "a position was split across folds"
     for v, ps, seq in zip(ds.frame.variant, ds.frame.positions, ds.frame.seq):
         assert seq[ps[0] - 26] == v[-1] and ds.wt_seq[ps[0] - 26] == v[0]

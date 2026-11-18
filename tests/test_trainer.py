@@ -230,6 +230,15 @@ def test_fit_refuses_train_val_overlap(base, setup, tmp_path):
         t.fit(f, f.iloc[:3])
 
 
+def test_fit_refuses_a_shared_position(base, setup, tmp_path):
+    """Different sequences at the same position are not independent test cases."""
+    t = make(base, setup, tmp_path, init="vanilla", epochs=1)
+    f = frame(10)
+    f["position"] = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+    with pytest.raises(ValueError, match="positions appear in both"):
+        t.fit(f.iloc[[0, 2, 4, 6]], f.iloc[[1, 8]])
+
+
 # ---------------------------------------------------------------------- misc
 def test_perturb_leaves_nan_and_inf_alone():
     c = np.zeros((4, 3, 3), dtype=np.float32)

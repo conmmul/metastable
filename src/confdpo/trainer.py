@@ -39,6 +39,7 @@ import pandas as pd
 import torch
 
 from .losses import differential_reward, paired_dpo_loss, weighted_dpo_loss
+from .evaluation import assert_position_disjoint
 from .pairs import Example, build_group_examples, build_pair_examples
 from .scoring import (
     StructureInputs,
@@ -325,6 +326,7 @@ class ConformationDPOTrainer:
         leak = set(train["seq"]) & set(val["seq"])
         if leak:
             raise ValueError(f"{len(leak)} sequences appear in both train and validation")
+        assert_position_disjoint(train, val)
 
         with open(os.path.join(cfg.out_dir, "config.json"), "w") as fh:
             json.dump({**asdict(cfg), "env": _env_info()}, fh, indent=2)

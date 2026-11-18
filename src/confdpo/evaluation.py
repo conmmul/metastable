@@ -17,8 +17,8 @@ from typing import Dict, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-__all__ = ["assign_folds", "evaluate_score", "fold_metrics", "mutant_residue_baseline",
-           "blosum62_baseline"]
+__all__ = ["assign_folds", "assert_position_disjoint", "evaluate_score", "fold_metrics",
+           "mutant_residue_baseline", "blosum62_baseline"]
 
 
 def assign_folds(groups: Sequence, k: int = 5, seed: int = 0) -> np.ndarray:
@@ -30,6 +30,37 @@ def assign_folds(groups: Sequence, k: int = 5, seed: int = 0) -> np.ndarray:
     perm = np.random.default_rng(seed).permutation(uniq)
     fold_of = {g: i % k for i, g in enumerate(perm)}
     return np.array([fold_of[g] for g in groups])
+
+
+def _position_set(frame: pd.DataFrame):
+    """Residue positions touched by a frame, or None if it has no position column.
+    Accepts a scalar `position` column or a `positions` column of tuples."""
+    if "positions" in frame.columns:
+        return {int(p) for ps in frame["positions"] for p in ps}
+    if "position" in frame.columns:
+        return {int(p) for p in frame["position"]}
+    return None
+
+
+def assert_position_disjoint(train: pd.DataFrame, val: pd.DataFrame) -> bool:
+    """Raise if any residue position occurs in both frames.
+
+    Sequence-level overlap is not enough: two different substitutions at one
+    position are different sequences but not independent test cases. For
+    multi-mutants, a variant touching any shared position counts. Returns False
+    (with a warning) if the frames carry no position information, so a missing
+    column is never mistaken for a clean split.
+    """
+    a, b = _position_set(train), _position_set(val)
+    if a is None or b is None:
+        import warnings
+        warnings.warn("position overlap NOT checked: frames have no 'position'/'positions' column")
+        return False
+    shared = sorted(a & b)
+    if shared:
+        raise ValueError(f"{len(shared)} residue positions appear in both train and validation "
+                         f"(first: {shared[:5]})")
+    return True
 
 
 def _spearman(x, y):

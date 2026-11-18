@@ -1,7 +1,8 @@
 import numpy as np
+import pandas as pd
 import pytest
 
-from confdpo.evaluation import (assign_folds, blosum62_baseline, evaluate_score, fold_metrics,
+from confdpo.evaluation import (assert_position_disjoint, assign_folds, blosum62_baseline, evaluate_score, fold_metrics,
                                 mutant_residue_baseline)
 
 
@@ -77,3 +78,22 @@ def test_blosum62_known_values():
     pytest.importorskip("Bio")
     b = blosum62_baseline(list("AWL"), list("AWI"))
     assert b.tolist() == [4.0, 11.0, 2.0]
+
+
+def test_position_guard_accepts_disjoint_and_rejects_overlap():
+    tr = pd.DataFrame({"position": [1, 2, 3]})
+    assert assert_position_disjoint(tr, pd.DataFrame({"position": [4, 5]})) is True
+    with pytest.raises(ValueError, match="both train and validation"):
+        assert_position_disjoint(tr, pd.DataFrame({"position": [3, 9]}))
+
+
+def test_position_guard_catches_a_shared_position_inside_a_multimutant():
+    tr = pd.DataFrame({"positions": [(1, 2), (5,)]})
+    assert_position_disjoint(tr, pd.DataFrame({"positions": [(7, 8)]}))
+    with pytest.raises(ValueError, match="both train and validation"):
+        assert_position_disjoint(tr, pd.DataFrame({"positions": [(8, 5)]}))
+
+
+def test_position_guard_warns_when_it_cannot_check():
+    with pytest.warns(UserWarning, match="NOT checked"):
+        assert assert_position_disjoint(pd.DataFrame({"seq": ["A"]}), pd.DataFrame({"seq": ["B"]})) is False
