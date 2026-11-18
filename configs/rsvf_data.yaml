@@ -1,0 +1,23 @@
+# RSV F, prefusion 4MMT (DS-Cav1) vs postfusion 3RRR. Paths relative to the repo root.
+variants: inputs/Mut_ratio.csv
+variant_col: mutation
+ratio_col: AM14/MOTA
+offset: 0                  # CSV numbering is exact against the PDB author numbering
+wt_ratio: 0.5
+label_mode: linear         # label = ratio - 0.5. "log" is available but ratio has zeros and values > 1.
+replicates: mean
+# 4MMT is DS-Cav1: it carries S155C, S190F, V207L, S290C relative to the native sequence
+# that the CSV (and 3RRR) use. Use the native (postfusion) residue at those sites.
+allowed_differences: [155, 190, 207, 290]
+prefer: post
+# Native F ends at 513; 4MMT residues 514-516 are the engineered foldon linker (S in 4MMT, G in 3RRR).
+residue_range: [26, 513]
+pre:
+  path: inputs/4MMT.pdb
+  groups: {P: [A, B]}      # F2 (A) + F1 (B) = one protomer; the file holds ONE protomer
+  biomt_ops: [0, 1, 2]     # trimer from the three BIOMT operators -> P0, P1, P2
+post:
+  path: inputs/3RRR.pdb
+  # Single-model file holding only the postfusion trimer (G/H, I/L, M/N). Its REMARK 350
+  # header still names chains A-F; that is stale and unused here.
+  groups: {P0: [G, H], P1: [I, L], P2: [M, N]}
