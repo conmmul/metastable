@@ -1,0 +1,26 @@
+# Paper (Megascale) hyperparameters are the starting point; they are NOT tuned
+# for ~1000 variants of one protein. Phase 3 sweeps lr, beta, T and min_gap.
+mode: paired            # paired | weighted
+reward_mode: differential  # differential (pre - post) | pre_only (prefusion structure alone)
+init: proteindpo        # vanilla | proteindpo (the init is also the DPO reference)
+vanilla_weights: weights/esm_if1_gvp4_t16_142M_UR50.pt
+dpo_weights: weights/paired_weights.pt
+lr: 1.0e-7
+beta: 0.1
+betas: [0.9, 0.98]
+eps: 1.0e-8
+weight_decay: 0.1
+grad_clip: 1.0
+noise_sigma: 0.1
+batch_size: 32
+group_size: 2           # K for weighted mode
+min_gap: 0.5            # label units (log ratio vs WT)
+label_temperature: 0.1
+reward_temperature: 1.0
+epochs: 30
+patience: 5
+train_scope: decoder    # decoder | decoder_last:N | all
+mask_mode: both         # both | all
+seed: 0
+out_dir: results/run
+device: cuda:0
