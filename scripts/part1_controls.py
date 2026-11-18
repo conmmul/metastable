@@ -11,7 +11,7 @@ import argparse, os, sys
 import numpy as np, pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from confdpo.evaluation import partial_spearman_ci, post_shuffle_null, swap_null
+from confdpo.evaluation import paired_partial_diff, partial_spearman_ci, post_shuffle_null, swap_null
 from confdpo.part1 import load_part1
 
 
@@ -80,6 +80,18 @@ def main():
     pr = pd.DataFrame(prow); pr.to_csv(out, index=False)
     print("\n=== partial Spearman with the ratio label, controlling for motavizumab signal ===")
     print(pr.round(3).to_string(index=False))
+
+    pairs = [("base ESM-IF1: contrast (no ref. correction)", "base ESM-IF1: pre-only"),
+             ("ProteinDPO: contrast (no ref. correction)", "ProteinDPO: pre-only"),
+             ("base ESM-IF1: contrast, matched coverage", "base ESM-IF1: pre-only, matched coverage"),
+             ("ref-corrected contrast (DPO - base)", "ref-corrected pre-only (DPO - base)")]
+    rows = []
+    for na, nb in pairs:
+        if na in S and nb in S:
+            rows.append({"a": na, "b": nb, **paired_partial_diff(S[na][1][have], S[nb][1][have], yy, z, gg, a.n_boot, 0)})
+    pd.DataFrame(rows).to_csv(os.path.join(a.part1, "partial_paired.csv"), index=False)
+    print("\n=== paired difference in partial Spearman (a - b), CI excludes 0 = supported ===")
+    print(pd.DataFrame(rows).round(3).to_string(index=False))
 
 
 if __name__ == "__main__":

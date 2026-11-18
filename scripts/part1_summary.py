@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--part1", default="results/part1")
     ap.add_argument("--out", default="results/part1_summary.md")
     ap.add_argument("--n-boot", type=int, default=2000)
+    ap.add_argument("--labels", default="inputs/Mut_ratio.csv")
     a = ap.parse_args()
 
     f, S, raw = load_part1(a.phase1, a.part1); S.pop("_components")
@@ -90,9 +91,43 @@ def main():
     assert sh("ProteinDPO contrast").p_upper_spearman > 0.05
     assert sh("ref-corrected contrast (DPO - base)").obs_spearman < sh("ref-corrected contrast (DPO - base)").null_spearman_lo
 
-    partial = ("Not run. No motavizumab signal table was available (`python scripts/part1_controls.py --mota-csv FILE "
-               "--mota-col COLUMN` will run it). Nothing was estimated or assumed.") if not os.path.exists(partial_path) \
-        else f"See `{partial_path}`."
+    pp_path = os.path.join(a.part1, "partial_paired.csv")
+    if not os.path.exists(partial_path) or not os.path.exists(pp_path):
+        partial = ("Not run. No motavizumab signal table was available (`python scripts/part1_controls.py --mota-csv FILE "
+                   "--mota-col COLUMN` will run it). Nothing was estimated or assumed.")
+    else:
+        pa = pd.read_csv(partial_path).set_index("score")
+        pp = pd.read_csv(pp_path).set_index("a")
+        Q = lambda n: pa.loc[n]
+        pc = lambda n: f"{Q(n).partial:+.2f} [{Q(n).partial_lo:+.2f}, {Q(n).partial_hi:+.2f}]"
+        pd_ = lambda n: f"{pp.loc[n]['diff']:+.2f} [{pp.loc[n]['lo']:+.2f}, {pp.loc[n]['hi']:+.2f}]"
+        kb, kd, km, kr = ("base ESM-IF1: contrast (no ref. correction)", "ProteinDPO: contrast (no ref. correction)",
+                          "base ESM-IF1: contrast, matched coverage", "ref-corrected contrast (DPO - base)")
+        assert pp.loc[kb].excludes_zero and pp.loc[kb]["diff"] > 0 and pp.loc[km].excludes_zero and pp.loc[km]["diff"] > 0
+        assert not pp.loc[kd].excludes_zero and not pp.loc[kr].excludes_zero
+        assert Q("base ESM-IF1: pre-only").corr_with_mota > 0.5 and Q(kb).corr_with_mota < 0.4
+        partial = f"""the pre-only score tracks the motavizumab signal (Spearman
+  {Q('base ESM-IF1: pre-only').corr_with_mota:.2f} base, {Q('ProteinDPO: pre-only').corr_with_mota:.2f} ProteinDPO); the contrast tracks it much less ({Q(kb).corr_with_mota:.2f}, {Q(kd).corr_with_mota:.2f}).
+  Partial Spearman with the ratio after controlling for the motavizumab signal: base pre-only {pc('base ESM-IF1: pre-only')}, base contrast {pc(kb)};
+  ProteinDPO pre-only {pc('ProteinDPO: pre-only')}, ProteinDPO contrast {pc(kd)}.
+
+  | Partial Spearman, contrast minus pre-only (paired CI) | Difference | Supported |
+  |---|---|---|
+  | base ESM-IF1 | {pd_(kb)} | {'yes' if pp.loc[kb].excludes_zero else 'no'} |
+  | base ESM-IF1, matched coverage | {pd_(km)} | {'yes' if pp.loc[km].excludes_zero else 'no'} |
+  | ProteinDPO | {pd_(kd)} | {'yes' if pp.loc[kd].excludes_zero else 'no'} |
+  | reference-corrected (DPO - base) | {pd_(kr)} | {'yes' if pp.loc[kr].excludes_zero else 'no'} |
+
+  Reading: for base ESM-IF1 the contrast carries more signal than pre-only once the motavizumab signal is removed, and the paired interval
+  excludes 0 (also under matched coverage). It does not for ProteinDPO or the reference-corrected score. Raw Spearman is unchanged, so this
+  says the contrast's signal is less tied to general tolerance, not that it predicts better. Lower bounds are near 0, this is one of about
+  30 intervals with no multiplicity correction, and the motavizumab signal is only a proxy for stability (it binds both conformations, and
+  it is the denominator of the ratio, so the two are linked by construction, which partial correlation can over-correct)."""
+    lab = pd.read_csv(a.labels, encoding="utf-8-sig").dropna(subset=["Median_1_AM14", "Median_2_AM14"])
+    r1, r2 = lab.Median_1_AM14 / lab.Median_1_MOTA, lab.Median_2_AM14 / lab.Median_2_MOTA
+    from scipy.stats import spearmanr as _sp
+    rep_all, rep_hi = _sp(r1, r2).statistic, _sp(r1[lab.mean_AM14 >= 200], r2[lab.mean_AM14 >= 200]).statistic
+    lowfrac = float((lab.mean_AM14 < 200).mean())
     b_ = lambda n: base.loc[n]
     md = f"""# Part 1 summary
 
@@ -146,7 +181,7 @@ Single-feature baselines are oriented so their own correlation is positive (this
 
 ## Limits
 
-Label noise on the bulk of variants is unknown (replicates exist only for high-ratio variants). One fold assignment and one seed.
+Label reliability: the two replicate medians agree at Spearman {rep_all:.2f} on their ratios ({rep_hi:.2f} among variants with AM14 >= 200); {lowfrac:.0%} of variants have AM14 below 200. One fold assignment and one seed.
 The unconditioned PLM baseline was not run (no weights available locally). Intervals are position-clustered but not corrected for
 multiple comparisons. Nothing here involves DPO training.
 """

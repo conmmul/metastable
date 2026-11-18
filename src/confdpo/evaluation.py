@@ -232,6 +232,27 @@ def partial_spearman_ci(x, y, z, groups, n_boot: int = 1000, seed: int = 0):
     return point, float(lo), float(hi)
 
 
+def paired_partial_diff(score_a, score_b, y, z, groups, n_boot: int = 1000, seed: int = 0) -> Dict[str, float]:
+    """partial_spearman(a, y | z) - partial_spearman(b, y | z), CI from resampling whole
+    groups; both scores see the same resample each time. Supported only if the CI excludes 0."""
+    a, b, y, z, groups = (np.asarray(v, float) for v in (score_a, score_b, y, z, groups))
+    ok = np.isfinite(a) & np.isfinite(b) & np.isfinite(y) & np.isfinite(z)
+    a, b, y, z, groups = a[ok], b[ok], y[ok], z[ok], groups[ok]
+    pa, pb = partial_spearman(a, y, z), partial_spearman(b, y, z)
+    ids = np.unique(groups)
+    members = {g: np.nonzero(groups == g)[0] for g in ids}
+    rng = np.random.default_rng(seed)
+    d = []
+    for _ in range(n_boot):
+        idx = np.concatenate([members[g] for g in rng.choice(ids, len(ids), replace=True)])
+        v = partial_spearman(a[idx], y[idx], z[idx]) - partial_spearman(b[idx], y[idx], z[idx])
+        if np.isfinite(v):
+            d.append(v)
+    lo, hi = np.percentile(d, [2.5, 97.5]) if len(d) > 0.5 * n_boot else (np.nan, np.nan)
+    return {"rho_a": pa, "rho_b": pb, "diff": pa - pb, "lo": float(lo), "hi": float(hi),
+            "excludes_zero": bool(np.isfinite(lo) and (lo > 0 or hi < 0))}
+
+
 def null_stats(S, y, positive):
     """Spearman and AUROC of every ROW of S (n_rows x n) against y / positive."""
     from scipy.stats import rankdata

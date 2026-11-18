@@ -97,3 +97,19 @@ def test_position_guard_catches_a_shared_position_inside_a_multimutant():
 def test_position_guard_warns_when_it_cannot_check():
     with pytest.warns(UserWarning, match="NOT checked"):
         assert assert_position_disjoint(pd.DataFrame({"seq": ["A"]}), pd.DataFrame({"seq": ["B"]})) is False
+
+
+def test_paired_partial_diff_separates_a_stability_proxy_from_a_conformation_score():
+    from confdpo.evaluation import paired_partial_diff
+    rng = np.random.default_rng(0)
+    n = 600
+    z = rng.normal(size=n)                      # stability proxy
+    c = rng.normal(size=n)                      # the conformation signal
+    y = c + 0.8 * z + 0.3 * rng.normal(size=n)
+    a = c + 0.3 * rng.normal(size=n)            # tracks only the conformation signal
+    b = z + 0.3 * rng.normal(size=n)            # tracks only the proxy
+    groups = np.repeat(np.arange(60), 10)
+    r = paired_partial_diff(a, b, y, z, groups, n_boot=200, seed=0)
+    assert r["rho_a"] > 0.5 > r["rho_b"] + 0.4 and r["excludes_zero"] and r["lo"] > 0
+    same = paired_partial_diff(a, a + 1e-9, y, z, groups, n_boot=100, seed=0)
+    assert abs(same["diff"]) < 1e-6 and not same["excludes_zero"]
