@@ -113,3 +113,21 @@ def test_paired_partial_diff_separates_a_stability_proxy_from_a_conformation_sco
     assert r["rho_a"] > 0.5 > r["rho_b"] + 0.4 and r["excludes_zero"] and r["lo"] > 0
     same = paired_partial_diff(a, a + 1e-9, y, z, groups, n_boot=100, seed=0)
     assert abs(same["diff"]) < 1e-6 and not same["excludes_zero"]
+
+
+def test_frozen_oof_predict_never_uses_the_held_out_positions():
+    from confdpo.frozen import oof_predict
+    rng = np.random.default_rng(1)
+    n = 300
+    groups = np.repeat(np.arange(30), 10)
+    folds = (groups % 5)
+    X = rng.normal(size=(n, 4))
+    y = X[:, 0] + 0.2 * rng.normal(size=n)
+    p, alpha = oof_predict(X, y, folds, groups, "ridge", return_alpha=True)
+    assert np.isfinite(p).all() and set(alpha) == set(range(5))
+    assert np.corrcoef(p, y)[0, 1] > 0.9
+    # corrupting the labels of one fold must not change that fold's predictions
+    y2 = y.copy(); y2[folds == 2] = rng.normal(size=int((folds == 2).sum()))
+    p2 = oof_predict(X, y2, folds, groups, "ridge")
+    assert np.allclose(p[folds == 2], p2[folds == 2])
+    assert np.isfinite(oof_predict(X, y, folds, groups, "hgb")).all()
