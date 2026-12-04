@@ -2,11 +2,16 @@
 
 Predicting how single mutations shift a viral fusion protein between its prefusion and postfusion conformations, using structure-conditioned protein models.
 
-Current target: RSV F. Prefusion structure 4MMT, postfusion structure 3RRR, with a per-variant ratio of AM14 (prefusion-specific) to motavizumab (pre and post) binding as the label.
+Prefusion-specific and Pre/Post-fusion specific antibodies tell us the fraction of fluorescent signal that is prefusion. 
+```
+% prefusion = prefusion-specific signal / pre and post specific signal (total)
+```
+## Idea & Motivation
+I read the [ProteinDPO](https://github.com/evo-design/protein-dpo) when it came out following a conversation with my PI about a lot of the concepts they proposed here. Specifically, we were wondering whether pre/post measurements could guide a protein language model toward sequences that better meet that particular design goal.
+Thus, I have been trying to adopt this architecture and fine-tune with some data we have on hand.
+I didn't have super high hopes going into this since there is limited data, but proof of concept was interesting to try out.
 
-## Idea
-
-[ProteinDPO](https://github.com/evo-design/protein-dpo) is built on ESM-IF1, which scores a sequence given a backbone structure. Here, the same model scores each variant against both trimeric backbones, and the difference in likelihood is used as a conformational preference score:
+ProteinDPO is built on ESM-IF1, which scores a sequence given a backbone structure. Here, the same model scores each variant against both trimeric backbones, and the difference in likelihood is used as a conformational preference score:
 
 ```
 S(y) = beta * [ log p(y | pre) - log p(y | post) ]   (relative to a reference model)
@@ -34,13 +39,6 @@ The plan is to evaluate this zero-shot, then fine-tune with DPO-style losses on 
 - Replicate medians agree at Spearman 0.94, so label noise is not the limit.
 
 Full tables: `results/part1_summary.md` (regenerate with `scripts/part1_summary.py`; `results/` is not tracked).
-
-## Data provenance and license
-
-- Variant measurements: TODO (source, assay, date, who generated them)
-- Structures: 4MMT and 3RRR from the PDB
-- Code license: MIT
-- Data license: TODO
 
 ## Layout
 
